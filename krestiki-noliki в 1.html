@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Крестики-нолики</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background: linear-gradient(145deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
+      color: #eee;
+      padding: 1rem;
+    }
+
+    h1 {
+      font-size: 2rem;
+      margin-bottom: 0.5rem;
+      letter-spacing: 0.05em;
+    }
+
+    .status {
+      font-size: 1.25rem;
+      margin-bottom: 1.5rem;
+      min-height: 1.5em;
+      color: #a8dadc;
+    }
+
+    .board {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      width: min(90vw, 320px);
+      aspect-ratio: 1;
+      margin-bottom: 1.5rem;
+    }
+
+    .cell {
+      background: rgba(255, 255, 255, 0.08);
+      border: 2px solid rgba(168, 218, 220, 0.3);
+      border-radius: 12px;
+      font-size: clamp(2.5rem, 12vw, 4rem);
+      font-weight: 700;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.15s, transform 0.1s;
+      user-select: none;
+    }
+
+    .cell:hover:not(.taken):not(.disabled) {
+      background: rgba(168, 218, 220, 0.15);
+      transform: scale(1.03);
+    }
+
+    .cell.taken { cursor: default; }
+    .cell.disabled { cursor: not-allowed; opacity: 0.7; }
+
+    .cell.x { color: #e63946; }
+    .cell.o { color: #457b9d; }
+
+    .cell.win {
+      background: rgba(233, 196, 106, 0.25);
+      border-color: #e9c46a;
+      animation: pulse 0.6s ease infinite alternate;
+    }
+
+    @keyframes pulse {
+      from { box-shadow: 0 0 0 0 rgba(233, 196, 106, 0.4); }
+      to { box-shadow: 0 0 16px 4px rgba(233, 196, 106, 0.5); }
+    }
+
+    .controls {
+      display: flex;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+
+    button {
+      padding: 0.6rem 1.4rem;
+      font-size: 1rem;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      background: #a8dadc;
+      color: #1a1a2e;
+      font-weight: 600;
+      transition: background 0.15s, transform 0.1s;
+    }
+
+    button:hover {
+      background: #c8ecee;
+      transform: translateY(-1px);
+    }
+
+    button:active { transform: translateY(0); }
+
+    .score {
+      margin-top: 1.5rem;
+      display: flex;
+      gap: 2rem;
+      font-size: 0.95rem;
+      color: #94a3b8;
+    }
+
+    .score span strong { color: #eee; }
+  </style>
+</head>
+<body>
+  <h1>Крестики-нолики</h1>
+  <p class="status" id="status">Ход игрока X</p>
+
+  <div class="board" id="board" role="grid" aria-label="Игровое поле"></div>
+
+  <div class="controls">
+    <button type="button" id="restart">Новая игра</button>
+    <button type="button" id="resetScore">Сбросить счёт</button>
+  </div>
+
+  <div class="score">
+    <span>X: <strong id="scoreX">0</strong></span>
+    <span>Ничьи: <strong id="scoreDraw">0</strong></span>
+    <span>O: <strong id="scoreO">0</strong></span>
+  </div>
+
+  <script>
+    const WIN_LINES = [
+      [0, 1, 2], [3, 4, 5], [6, 7, 8],
+      [0, 3, 6], [1, 4, 7], [2, 5, 8],
+      [0, 4, 8], [2, 4, 6]
+    ];
+
+    const boardEl = document.getElementById("board");
+    const statusEl = document.getElementById("status");
+    const scoreXEl = document.getElementById("scoreX");
+    const scoreOEl = document.getElementById("scoreO");
+    const scoreDrawEl = document.getElementById("scoreDraw");
+
+    let cells = Array(9).fill("");
+    let currentPlayer = "X";
+    let gameOver = false;
+    let score = { X: 0, O: 0, draw: 0 };
+
+    function createBoard() {
+      boardEl.innerHTML = "";
+      for (let i = 0; i < 9; i++) {
+        const cell = document.createElement("button");
+        cell.className = "cell";
+        cell.type = "button";
+        cell.dataset.index = i;
+        cell.setAttribute("aria-label", `Клетка ${i + 1}`);
+        cell.addEventListener("click", () => handleMove(i));
+        boardEl.appendChild(cell);
+      }
+    }
+
+    function getWinner(board) {
+      for (const [a, b, c] of WIN_LINES) {
+        if (board[a] && board[a] === board[b] && board[a] === board[c]) {
+          return { player: board[a], line: [a, b, c] };
+        }
+      }
+      if (board.every(Boolean)) return { player: null, line: null };
+      return null;
+    }
+
+    function highlightWin(line) {
+      line.forEach((i) => {
+        boardEl.children[i].classList.add("win");
+      });
+    }
+
+    function updateCellsUI() {
+      cells.forEach((value, i) => {
+        const el = boardEl.children[i];
+        el.textContent = value;
+        el.classList.toggle("taken", Boolean(value));
+        el.classList.toggle("x", value === "X");
+        el.classList.toggle("o", value === "O");
+        el.classList.toggle("disabled", gameOver);
+        el.disabled = gameOver || Boolean(value);
+      });
+    }
+
+    function handleMove(index) {
+      if (gameOver || cells[index]) return;
+
+      cells[index] = currentPlayer;
+      const result = getWinner(cells);
+
+      if (result && result.player) {
+        gameOver = true;
+        highlightWin(result.line);
+        statusEl.textContent = `Победил игрок ${result.player}!`;
+        score[result.player]++;
+        updateScoreUI();
+      } else if (result && !result.player) {
+        gameOver = true;
+        statusEl.textContent = "Ничья!";
+        score.draw++;
+        updateScoreUI();
+      } else {
+        currentPlayer = currentPlayer === "X" ? "O" : "X";
+        statusEl.textContent = `Ход игрока ${currentPlayer}`;
+      }
+
+      updateCellsUI();
+    }
+
+    function updateScoreUI() {
+      scoreXEl.textContent = score.X;
+      scoreOEl.textContent = score.O;
+      scoreDrawEl.textContent = score.draw;
+    }
+
+    function newGame() {
+      cells = Array(9).fill("");
+      currentPlayer = "X";
+      gameOver = false;
+      statusEl.textContent = "Ход игрока X";
+      createBoard();
+    }
+
+    document.getElementById("restart").addEventListener("click", newGame);
+    document.getElementById("resetScore").addEventListener("click", () => {
+      score = { X: 0, O: 0, draw: 0 };
+      updateScoreUI();
+      newGame();
+    });
+
+    createBoard();
+  </script>
+</body>
+</html>

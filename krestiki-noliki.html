@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Крестики-нолики</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background: linear-gradient(145deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
+      color: #eee;
+      padding: 1rem;
+    }
+
+    h1 {
+      font-size: 2rem;
+      margin-bottom: 0.5rem;
+      letter-spacing: 0.05em;
+    }
+
+    .status {
+      font-size: 1.25rem;
+      margin-bottom: 1.5rem;
+      min-height: 1.5em;
+      color: #a8dadc;
+    }
+
+    .board {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      width: min(90vw, 320px);
+      aspect-ratio: 1;
+      margin-bottom: 1.5rem;
+    }
+
+    .cell {
+      background: rgba(255, 255, 255, 0.08);
+      border: 2px solid rgba(168, 218, 220, 0.3);
+      border-radius: 12px;
+      font-size: clamp(2.5rem, 12vw, 4rem);
+      font-weight: 700;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.15s, transform 0.1s;
+      user-select: none;
+    }
+
+    .cell:hover:not(.taken):not(.disabled) {
+      background: rgba(168, 218, 220, 0.15);
+      transform: scale(1.03);
+    }
+
+    .cell.taken { cursor: default; }
+    .cell.disabled { cursor: not-allowed; opacity: 0.7; }
+
+    .cell.x { color: #2563eb; }
+    .cell.o { color: #16a34a; }
+
+    .cell.win {
+      background: rgba(233, 196, 106, 0.25);
+      border-color: #e9c46a;
+      animation: pulse 0.6s ease infinite alternate;
+    }
+
+    @keyframes pulse {
+      from { box-shadow: 0 0 0 0 rgba(233, 196, 106, 0.4); }
+      to { box-shadow: 0 0 16px 4px rgba(233, 196, 106, 0.5); }
+    }
+
+    .controls {
+      display: flex;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+
+    button {
+      padding: 0.6rem 1.4rem;
+      font-size: 1rem;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      background: #a8dadc;
+      color: #1a1a2e;
+      font-weight: 600;
+      transition: background 0.15s, transform 0.1s;
+    }
+
+    button:hover {
+      background: #c8ecee;
+      transform: translateY(-1px);
+    }
+
+    button:active { transform: translateY(0); }
+
+    .score {
+      margin-top: 1.5rem;
+      display: flex;
+      gap: 2rem;
+      font-size: 0.95rem;
+      color: #94a3b8;
+    }
+
+    .score span strong { color: #eee; }
+  </style>
+</head>
+<body>
+  <h1>Крестики-нолики</h1>
+  <p class="status" id="status">Ваш ход (крестики)</p>
+
+  <div class="board" id="board" role="grid" aria-label="Игровое поле"></div>
+
+  <div class="controls">
+    <button type="button" id="restart">Новая игра</button>
+    <button type="button" id="resetScore">Сбросить счёт</button>
+  </div>
+
+  <div class="score">
+    <span>Вы: <strong id="scorePlayer">0</strong></span>
+    <span>Ничьи: <strong id="scoreDraw">0</strong></span>
+    <span>Компьютер: <strong id="scoreComputer">0</strong></span>
+  </div>
+
+  <script>
+    const WIN_LINES = [
+      [0, 1, 2], [3, 4, 5], [6, 7, 8],
+      [0, 3, 6], [1, 4, 7], [2, 5, 8],
+      [0, 4, 8], [2, 4, 6]
+    ];
+
+    const HUMAN = "X";
+    const COMPUTER = "O";
+
+    const boardEl = document.getElementById("board");
+    const statusEl = document.getElementById("status");
+    const scorePlayerEl = document.getElementById("scorePlayer");
+    const scoreComputerEl = document.getElementById("scoreComputer");
+    const scoreDrawEl = document.getElementById("scoreDraw");
+
+    let cells = Array(9).fill("");
+    let currentPlayer = HUMAN;
+    let gameOver = false;
+    let aiThinking = false;
+    let score = { player: 0, computer: 0, draw: 0 };
+
+    function createBoard() {
+      boardEl.innerHTML = "";
+      for (let i = 0; i < 9; i++) {
+        const cell = document.createElement("button");
+        cell.className = "cell";
+        cell.type = "button";
+        cell.dataset.index = i;
+        cell.setAttribute("aria-label", `Клетка ${i + 1}`);
+        cell.addEventListener("click", () => handleHumanMove(i));
+        boardEl.appendChild(cell);
+      }
+    }
+
+    function getWinner(board) {
+      for (const [a, b, c] of WIN_LINES) {
+        if (board[a] && board[a] === board[b] && board[a] === board[c]) {
+          return { player: board[a], line: [a, b, c] };
+        }
+      }
+      if (board.every(Boolean)) return { player: null, line: null };
+      return null;
+    }
+
+    function highlightWin(line) {
+      line.forEach((i) => {
+        boardEl.children[i].classList.add("win");
+      });
+    }
+
+    function updateCellsUI() {
+      const canPlay = !gameOver && !aiThinking && currentPlayer === HUMAN;
+      cells.forEach((value, i) => {
+        const el = boardEl.children[i];
+        el.textContent = value;
+        el.classList.toggle("taken", Boolean(value));
+        el.classList.toggle("x", value === HUMAN);
+        el.classList.toggle("o", value === COMPUTER);
+        el.classList.toggle("disabled", gameOver || aiThinking);
+        el.disabled = !canPlay || Boolean(value);
+      });
+    }
+
+    function finishGame(result) {
+      if (result.player) {
+        gameOver = true;
+        highlightWin(result.line);
+        if (result.player === HUMAN) {
+          statusEl.textContent = "Вы победили!";
+          score.player++;
+        } else {
+          statusEl.textContent = "Победил компьютер!";
+          score.computer++;
+        }
+        updateScoreUI();
+      } else {
+        gameOver = true;
+        statusEl.textContent = "Ничья!";
+        score.draw++;
+        updateScoreUI();
+      }
+      updateCellsUI();
+    }
+
+    function applyMove(index, player) {
+      cells[index] = player;
+      updateCellsUI();
+      const result = getWinner(cells);
+      if (result) {
+        finishGame(result);
+        return true;
+      }
+      return false;
+    }
+
+    function minimax(board, isMaximizing) {
+      const result = getWinner(board);
+      if (result && result.player === COMPUTER) return 1;
+      if (result && result.player === HUMAN) return -1;
+      if (result && !result.player) return 0;
+
+      if (isMaximizing) {
+        let best = -Infinity;
+        for (let i = 0; i < 9; i++) {
+          if (!board[i]) {
+            board[i] = COMPUTER;
+            best = Math.max(best, minimax(board, false));
+            board[i] = "";
+          }
+        }
+        return best;
+      }
+
+      let best = Infinity;
+      for (let i = 0; i < 9; i++) {
+        if (!board[i]) {
+          board[i] = HUMAN;
+          best = Math.min(best, minimax(board, true));
+          board[i] = "";
+        }
+      }
+      return best;
+    }
+
+    function getComputerMove() {
+      let bestScore = -Infinity;
+      let bestMove = -1;
+      for (let i = 0; i < 9; i++) {
+        if (!cells[i]) {
+          cells[i] = COMPUTER;
+          const moveScore = minimax(cells, false);
+          cells[i] = "";
+          if (moveScore > bestScore) {
+            bestScore = moveScore;
+            bestMove = i;
+          }
+        }
+      }
+      return bestMove;
+    }
+
+    function handleHumanMove(index) {
+      if (gameOver || aiThinking || cells[index] || currentPlayer !== HUMAN) return;
+      if (applyMove(index, HUMAN)) return;
+
+      currentPlayer = COMPUTER;
+      aiThinking = true;
+      statusEl.textContent = "Ход компьютера...";
+      updateCellsUI();
+
+      setTimeout(() => {
+        const move = getComputerMove();
+        aiThinking = false;
+        if (move >= 0) applyMove(move, COMPUTER);
+        if (!gameOver) {
+          currentPlayer = HUMAN;
+          statusEl.textContent = "Ваш ход (крестики)";
+          updateCellsUI();
+        }
+      }, 350);
+    }
+
+    function updateScoreUI() {
+      scorePlayerEl.textContent = score.player;
+      scoreComputerEl.textContent = score.computer;
+      scoreDrawEl.textContent = score.draw;
+    }
+
+    function newGame() {
+      cells = Array(9).fill("");
+      currentPlayer = HUMAN;
+      gameOver = false;
+      aiThinking = false;
+      statusEl.textContent = "Ваш ход (крестики)";
+      createBoard();
+    }
+
+    document.getElementById("restart").addEventListener("click", newGame);
+    document.getElementById("resetScore").addEventListener("click", () => {
+      score = { player: 0, computer: 0, draw: 0 };
+      updateScoreUI();
+      newGame();
+    });
+
+    createBoard();
+  </script>
+</body>
+</html>
